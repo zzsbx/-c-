@@ -172,8 +172,16 @@ pub fn get_disk_scan_children(
 
     let start = offset.unwrap_or(0);
     let count = limit.unwrap_or(200).clamp(1, 1000);
-    let total_children = tree.child_count(parent_id);
-    let child_ids: Vec<u32> = tree.children(parent_id).skip(start).take(count).collect();
+    // Page over live children only. Tombstones must not skew the frontend's
+    // offset (which is based on the number of rows actually returned).
+    let total_children = tree.children(parent_id)
+        .filter(|id| tree.get(*id).is_some_and(|node| node.is_live()))
+        .count();
+    let child_ids: Vec<u32> = tree.children(parent_id)
+        .filter(|id| tree.get(*id).is_some_and(|node| node.is_live()))
+        .skip(start)
+        .take(count)
+        .collect();
     let mut nodes = Vec::with_capacity(child_ids.len());
 
     for id in child_ids {
