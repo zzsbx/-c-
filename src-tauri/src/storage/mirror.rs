@@ -128,6 +128,10 @@ pub fn mirror_file_moves(storage: &crate::storage::file_move_history::FileMoveHi
     if !auto_backup_enabled() {
         return;
     }
+    write_file_move_history_mirror(storage);
+}
+
+fn write_file_move_history_mirror(storage: &crate::storage::file_move_history::FileMoveHistoryStorage) {
     match serde_json::to_string_pretty(storage) {
         Ok(json) => write_mirror_file(MIRROR_FILE_MOVE_HISTORY_FILE, &json),
         Err(error) => log_warn!("mirror", "序列化文件搬家记录镜像失败: {}", error),
@@ -173,7 +177,8 @@ pub fn backup_now() -> Result<MirrorBackupInfo, String> {
 
     write_migrated_apps_mirror(&migrated_app_metadata::load_all());
     if let Ok(file_moves) = crate::storage::file_move_history::load_storage() {
-        mirror_file_moves(&file_moves);
+        // Manual backup must work even when automatic mirroring is disabled.
+        write_file_move_history_mirror(&file_moves);
     }
 
     let info = collect_mirror_info();
