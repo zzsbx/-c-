@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
-import { HardDrive, ScanSearch, Trash2, FolderInput, RefreshCw, Square, CheckSquare, AlertTriangle } from 'lucide-react';
+import { ScanSearch, Trash2, FolderInput, RefreshCw, Square, CheckSquare, AlertTriangle } from 'lucide-react';
 
 type ScanProgress = {
   phase: string; method: string | null; files: number; directories: number;
