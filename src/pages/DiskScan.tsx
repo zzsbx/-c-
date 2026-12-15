@@ -170,7 +170,15 @@ export default function DiskScan() {
   }, [childrenByParent, expanded]);
 
   const toggleSelect = (id: number) => {
-    setSelected(prev => prev.includes(id) ? prev.filter(value => value !== id) : [...prev, id]);
+    if (selected.includes(id)) {
+      setSelected(prev => prev.filter(value => value !== id));
+      return;
+    }
+    if (selected.length >= 500) {
+      setMessage('单次最多选择 500 项，请先处理当前批次。');
+      return;
+    }
+    setSelected(prev => [...prev, id]);
   };
 
   const toggleExpand = (node: ScanNode) => {
@@ -371,8 +379,15 @@ export default function DiskScan() {
         )}
 
         <div className="flex flex-wrap items-center gap-2">
-          <button onClick={() => setSelected(visibleFiles.map(node => node.id))} disabled={!visibleFiles.length || busy} className="text-sm rounded-lg border px-3 py-2">
-            选择已展开的普通文件（{visibleFiles.length.toLocaleString()}）
+          <button
+            onClick={() => {
+              setSelected(visibleFiles.slice(0, 500).map(node => node.id));
+              if (visibleFiles.length > 500) setMessage('已选择前 500 个已展开的普通文件；请分批处理剩余项目。');
+            }}
+            disabled={!visibleFiles.length || busy}
+            className="text-sm rounded-lg border px-3 py-2"
+          >
+            选择已展开的普通文件（最多 500 / 共 {visibleFiles.length.toLocaleString()}）
           </button>
           <button onClick={() => setSelected([])} disabled={!selected.length || busy} className="text-sm rounded-lg border px-3 py-2">清空选择</button>
           <button onClick={() => void moveSelected()} disabled={selectedNodes.length !== 1 || busy} className="text-sm rounded-lg border px-3 py-2 flex items-center gap-1">
