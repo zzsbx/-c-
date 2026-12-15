@@ -45,7 +45,7 @@ export function useThemeContext() {
 const tabs: { id: TabType; label: string; Icon: typeof FolderSync }[] = [
   { id: 'migration', label: uiText("应用管理"), Icon: FolderSync },
   { id: 'folders', label: uiText("数据迁移"), Icon: FolderArchive },
-  { id: 'diskScan', label: uiText("磁盘扫描"), Icon: ScanSearch },
+  { id: 'diskScan', label: "磁盘扫描", Icon: ScanSearch },
   { id: 'history', label: uiText("迁移记录"), Icon: History },
   { id: 'settings', label: uiText("设置"), Icon: SettingsIcon },
 ];
