@@ -2,6 +2,7 @@
 // 管理数据目录配置、迁移历史记录的持久化读写
 
 pub mod data_dir;
+pub mod file_move_history;
 pub mod history;
 pub mod link_recovery;
 pub mod migrated_app_metadata;
