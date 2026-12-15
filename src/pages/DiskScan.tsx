@@ -20,6 +20,10 @@ type ScanNode = {
 type ScanNodePage = { nodes: ScanNode[]; total_children: number; has_more: boolean };
 type StartResult = { scan_id: string; target: string };
 type DeleteResult = { requested: number; deleted: number; mode: string; note: string };
+type FileMoveRecord = {
+  id: string; file_name: string; source_path: string; target_path: string;
+  size: number; sha1: string; moved_at: number; status: string;
+};
 
 const PAGE_SIZE = 200;
 
@@ -44,6 +48,22 @@ export default function DiskScan() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [permanent, setPermanent] = useState(false);
+  const [moveHistory, setMoveHistory] = useState<FileMoveRecord[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+
+  const loadMoveHistory = useCallback(async () => {
+    setHistoryLoading(true);
+    try {
+      setMoveHistory(await invoke<FileMoveRecord[]>('get_disk_file_move_history'));
+    } catch (error) {
+      setMessage(String(error));
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void loadMoveHistory(); }, [loadMoveHistory]);
 
   const loadChildren = useCallback(async (parentId: number, offset: number, replace = false) => {
     if (!scanId) return false;
@@ -219,6 +239,7 @@ export default function DiskScan() {
         resultMessage = await invoke<string>('move_disk_scan_file', {
           scanId, nodeId: node.id, targetDirectory: directory,
         });
+        await loadMoveHistory();
       }
       await invoke('refresh_disk_scan_parent', { scanId, nodeId: node.id });
       await resetTreeAndLoadRoot();
@@ -227,6 +248,20 @@ export default function DiskScan() {
       setMessage(String(error));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const restoreMove = async (recordId: string) => {
+    setRestoringId(recordId);
+    setMessage('');
+    try {
+      const result = await invoke<string>('restore_disk_file_move', { recordId });
+      await loadMoveHistory();
+      setMessage(`${result} 如需同步当前扫描列表，请重新扫描。`);
+    } catch (error) {
+      setMessage(String(error));
+    } finally {
+      setRestoringId(null);
     }
   };
 
@@ -378,8 +413,72 @@ export default function DiskScan() {
             </div>
           )}
         </div>
+        <section className="rounded-xl border p-4 space-y-3" style={{ borderColor: 'var(--border-color)', background: 'var(--bg-card)' }}>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold">普通文件搬家记录</h2>
+              <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>保存原路径、目标路径和 SHA-1 校验值；支持将文件恢复到原位置。</p>
+            </div>
+            <button onClick={() => void loadMoveHistory()} disabled={historyLoading} className="text-xs rounded-lg border px-3 py-2" style={{ borderColor: 'var(--border-color)' }}>
+              {historyLoading ? '刷新中……' : '刷新记录'}
+            </button>
+          </div>
+          {moveHistory.length === 0 ? (
+            <div className="py-5 text-center text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {historyLoading ? '正在读取搬家记录……' : '还没有普通文件搬家记录。'}
+            </div>
+          ) : (
+            <div className="divide-y" style={{ borderColor: 'var(--border-color)' }}>
+              {moveHistory.map(record => {
+                const statusLabel: Record<string, string> = {
+                  pending_source_cleanup: '待确认源文件处理',
+                  active: '已完成',
+                  cleanup_failed: '源文件处理失败 · 两份保留',
+                  restore_cleanup_failed: '已恢复 · 目标副本待清理',
+                  restored: '已恢复',
+                };
+                const canRestore = record.status !== 'restored';
+                return (
+                  <div key={record.id} className="py-3 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-medium">{record.file_name}</span>
+                      <span className="text-xs tabular-nums" style={{ color: 'var(--text-secondary)' }}>{formatBytes(record.size)}</span>
+                      <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>{new Date(record.moved_at).toLocaleString()}</span>
+                      <span className="text-xs rounded-md px-2 py-1" style={{ background: record.status === 'active' ? 'var(--color-success-light, rgba(22,163,74,.10))' : 'var(--bg-hover)', color: record.status === 'active' ? 'var(--color-success)' : 'var(--text-secondary)' }}>
+                        {statusLabel[record.status] ?? record.status}
+                      </span>
+                      <span className="flex-1" />
+                      {canRestore && (
+                        <button
+                          onClick={() => void restoreMove(record.id)}
+                          disabled={busy || restoringId !== null}
+                          className="text-xs rounded-lg border px-3 py-1.5"
+                          style={{ borderColor: 'var(--border-color)', color: 'var(--text-primary)' }}
+                        >
+                          {restoringId === record.id ? '恢复中……' : '恢复到原路径'}
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                      <div className="min-w-0">
+                        <span style={{ color: 'var(--text-secondary)' }}>原路径</span>
+                        <p className="break-all mt-0.5" title={record.source_path}>{record.source_path}</p>
+                      </div>
+                      <div className="min-w-0">
+                        <span style={{ color: 'var(--text-secondary)' }}>目标路径</span>
+                        <p className="break-all mt-0.5" title={record.target_path}>{record.target_path}</p>
+                      </div>
+                    </div>
+                    <p className="text-[10px] break-all" style={{ color: 'var(--text-tertiary)' }}>记录 ID：{record.id} · SHA-1：{record.sha1}</p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
         <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-          目录按需展开，每个目录分批加载 200 项；不会再把整块磁盘限制在前 5,000 个节点。默认移入回收站，系统关键目录由后端再次拦截。文件夹搬家复用 Viap 原迁移流程；普通文件采用复制、SHA-1 校验后再处理源文件。
+          目录按需展开，每个目录分批加载 200 项；不会再把整块磁盘限制在前 5,000 个节点。默认移入回收站，系统关键目录由后端再次拦截。文件夹搬家复用 Viap 原迁移流程；普通文件先复制并校验，再写入恢复记录，最后处理源文件。
         </p>
       </div>
     </div>
