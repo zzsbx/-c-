@@ -354,6 +354,21 @@ pub async fn move_disk_scan_file(
         let (source_hash, copied_size) =
             crate::storage::file_move_history::copy_verified_file(&source_for_worker, &destination_for_worker)?;
 
+        // Hash the source again after copying; size/mtime checks alone can miss
+        // same-size edits made while the copy was in progress.
+        let (current_hash, current_size) =
+            match crate::storage::file_move_history::hash_file(&source_for_worker) {
+                Ok(value) => value,
+                Err(error) => {
+                    let _ = std::fs::remove_file(&destination_for_worker);
+                    return Err(format!("复制完成后无法复核源文件：{error}"));
+                }
+            };
+        if current_hash != source_hash || current_size != copied_size {
+            let _ = std::fs::remove_file(&destination_for_worker);
+            return Err("源文件内容在搬家过程中发生变化，已清理目标副本；源文件保持不变，请重试".to_string());
+        }
+
         let current_meta = std::fs::symlink_metadata(&source_for_worker)
             .map_err(|e| {
                 let _ = std::fs::remove_file(&destination_for_worker);
