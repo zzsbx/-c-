@@ -175,10 +175,14 @@ pub async fn delete_disk_scan_nodes(
     let job = get_job(&state, &scan_id)?;
     let tree = job.tree().read();
     let mut paths = Vec::with_capacity(node_ids.len());
+    let selected_ids: std::collections::HashSet<u32> = node_ids.iter().copied().collect();
     for id in &node_ids {
         let node = tree.get(*id).ok_or_else(|| "所选项目已失效，请重新扫描".to_string())?;
         if !node.is_live() || *id == tree.root() || node.is_virtual() || node.has(flags::METAFILE) {
             return Err("所选项目包含不可删除的系统或虚拟节点".to_string());
+        }
+        if tree.ancestors(*id).any(|ancestor| selected_ids.contains(&ancestor)) {
+            return Err("请勿同时选择父文件夹和其内部项目；请保留父文件夹或取消父级选择后再删除".to_string());
         }
         let path = job.node_path_in(&tree, *id).ok_or_else(|| "无法验证所选项目的真实路径，已拒绝删除".to_string())?;
         if protected_path(&path) {
