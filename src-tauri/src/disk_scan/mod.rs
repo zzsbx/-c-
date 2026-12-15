@@ -49,6 +49,7 @@ pub struct DiskScanNodeDto {
     logical_bytes: u64,
     allocated_bytes: u64,
     depth: usize,
+    has_children: bool,
 }
 
 #[derive(Serialize)]
@@ -57,6 +58,13 @@ pub struct DeleteResult {
     deleted: usize,
     mode: String,
     note: String,
+}
+
+#[derive(Serialize)]
+pub struct DiskScanNodePageDto {
+    nodes: Vec<DiskScanNodeDto>,
+    total_children: usize,
+    has_more: bool,
 }
 
 fn get_job(state: &DiskScanState, scan_id: &str) -> Result<Arc<ScanJob>, String> {
@@ -130,6 +138,7 @@ pub fn get_disk_scan_nodes(
                 logical_bytes: node.size(SizeMode::Logical),
                 allocated_bytes: node.size(SizeMode::Allocated),
                 depth,
+                has_children: node.is_dir() && tree.has_children(id),
             });
         }
         index += 1;
@@ -142,6 +151,51 @@ pub fn get_disk_scan_nodes(
         }
     }
     Ok(result)
+}
+
+/// Return one page of direct children for a directory. The UI expands folders
+/// on demand, so large drives never need to materialize the entire tree at once.
+#[tauri::command]
+pub fn get_disk_scan_children(
+    scan_id: String,
+    parent_id: u32,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    state: State<'_, DiskScanState>,
+) -> Result<DiskScanNodePageDto, String> {
+    let job = get_job(&state, &scan_id)?;
+    let tree = job.tree().read();
+    let parent = tree.get(parent_id).ok_or_else(|| "目录已失效，请重新扫描".to_string())?;
+    if !parent.is_live() || !parent.is_dir() {
+        return Err("所选项目不是可展开的有效文件夹".to_string());
+    }
+
+    let start = offset.unwrap_or(0);
+    let count = limit.unwrap_or(200).clamp(1, 1000);
+    let total_children = tree.child_count(parent_id);
+    let child_ids: Vec<u32> = tree.children(parent_id).skip(start).take(count).collect();
+    let mut nodes = Vec::with_capacity(child_ids.len());
+
+    for id in child_ids {
+        let Some(node) = tree.get(id) else { continue };
+        if !node.is_live() { continue; }
+        nodes.push(DiskScanNodeDto {
+            id,
+            parent_id: Some(parent_id),
+            name: tree.name(id).to_string(),
+            path: job.node_path_in(&tree, id).map(|p| p.to_string_lossy().to_string()),
+            is_directory: node.is_dir(),
+            is_virtual: node.is_virtual(),
+            flags: node.flags(),
+            logical_bytes: node.size(SizeMode::Logical),
+            allocated_bytes: node.size(SizeMode::Allocated),
+            depth: tree.depth(id),
+            has_children: node.is_dir() && tree.has_children(id),
+        });
+    }
+
+    let has_more = start.saturating_add(nodes.len()) < total_children;
+    Ok(DiskScanNodePageDto { nodes, total_children, has_more })
 }
 
 fn protected_path(path: &Path) -> bool {
@@ -211,6 +265,35 @@ pub async fn delete_disk_scan_nodes(
 pub fn cancel_disk_scan(scan_id: String, state: State<'_, DiskScanState>) -> Result<(), String> {
     get_job(&state, &scan_id)?.cancel();
     Ok(())
+}
+
+/// Re-scan the moved item's parent so the visible tree reflects a completed
+/// folder/file move without restarting the entire drive scan.
+#[tauri::command]
+pub async fn refresh_disk_scan_parent(
+    scan_id: String,
+    node_id: u32,
+    state: State<'_, DiskScanState>,
+) -> Result<(), String> {
+    let job = get_job(&state, &scan_id)?;
+    let parent_id = {
+        let tree = job.tree().read();
+        let node = tree.get(node_id).ok_or_else(|| "所选项目已失效，请重新扫描".to_string())?;
+        if !node.is_live() || node_id == tree.root() {
+            return Err("无法刷新扫描根节点或已失效项目".to_string());
+        }
+        node.parent()
+    };
+
+    let job_for_worker = Arc::clone(&job);
+    tauri::async_runtime::spawn_blocking(move || {
+        let refreshed = job_for_worker.rescan(parent_id)
+            .map_err(|e| format!("启动局部刷新失败：{e}"))?;
+        refreshed.wait();
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(|e| format!("局部刷新线程失败：{e}"))?
 }
 
 
