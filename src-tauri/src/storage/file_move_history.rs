@@ -174,7 +174,7 @@ pub fn copy_verified_file(source: &Path, destination: &Path) -> Result<(String, 
     result
 }
 
-fn hash_file(path: &Path) -> Result<(String, u64), String> {
+pub fn hash_file(path: &Path) -> Result<(String, u64), String> {
     let mut file = File::open(path).map_err(|e| format!("读取文件失败：{e}"))?;
     let mut hasher = Sha1::new();
     let mut size = 0u64;
