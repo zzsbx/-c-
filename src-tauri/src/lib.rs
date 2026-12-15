@@ -474,6 +474,7 @@ pub fn run() {
             disk_scan::get_disk_scan_progress,
             disk_scan::get_disk_scan_nodes,
             disk_scan::delete_disk_scan_nodes,
+            disk_scan::move_disk_scan_file,
             disk_scan::cancel_disk_scan,
             // 系统接口
             system::disk_usage::get_disk_usage,
