@@ -473,8 +473,10 @@ pub fn run() {
             disk_scan::start_disk_scan,
             disk_scan::get_disk_scan_progress,
             disk_scan::get_disk_scan_nodes,
+            disk_scan::get_disk_scan_children,
             disk_scan::delete_disk_scan_nodes,
             disk_scan::move_disk_scan_file,
+            disk_scan::refresh_disk_scan_parent,
             disk_scan::cancel_disk_scan,
             // 系统接口
             system::disk_usage::get_disk_usage,
