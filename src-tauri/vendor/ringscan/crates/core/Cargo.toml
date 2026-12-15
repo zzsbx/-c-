@@ -1,0 +1,12 @@
+[package]
+name = "ringscan-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Platform-independent core of RingScan: arena tree, parallel directory walker, sunburst layout, statistics, formatting"
+
+[dependencies]
+parking_lot = "0.12"
