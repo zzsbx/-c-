@@ -474,6 +474,7 @@ pub fn run() {
             disk_scan::get_disk_scan_progress,
             disk_scan::get_disk_scan_nodes,
             disk_scan::get_disk_scan_children,
+            disk_scan::get_disk_scan_largest_files,
             disk_scan::delete_disk_scan_nodes,
             disk_scan::move_disk_scan_file,
             disk_scan::get_disk_file_move_history,
