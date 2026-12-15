@@ -147,14 +147,14 @@ pub fn get_disk_scan_nodes(
 fn protected_path(path: &Path) -> bool {
     let Ok(canonical) = path.canonicalize() else { return true; };
     let mut protected = vec![
-        PathBuf::from(r"C:\\Windows"),
-        PathBuf::from(r"C:\\Program Files"),
-        PathBuf::from(r"C:\\Program Files (x86)"),
-        PathBuf::from(r"C:\\ProgramData"),
-        PathBuf::from(r"C:\\System Volume Information"),
-        PathBuf::from(r"C:\\$Recycle.Bin"),
-        PathBuf::from(r"C:\\Recovery"),
-        PathBuf::from(r"C:\\PerfLogs"),
+        PathBuf::from(r"C:\Windows"),
+        PathBuf::from(r"C:\Program Files"),
+        PathBuf::from(r"C:\Program Files (x86)"),
+        PathBuf::from(r"C:\ProgramData"),
+        PathBuf::from(r"C:\System Volume Information"),
+        PathBuf::from(r"C:\$Recycle.Bin"),
+        PathBuf::from(r"C:\Recovery"),
+        PathBuf::from(r"C:\PerfLogs"),
     ];
     for key in ["WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"] {
         if let Ok(value) = std::env::var(key) { protected.push(PathBuf::from(value)); }
@@ -205,4 +205,78 @@ pub async fn delete_disk_scan_nodes(
 pub fn cancel_disk_scan(scan_id: String, state: State<'_, DiskScanState>) -> Result<(), String> {
     get_job(&state, &scan_id)?.cancel();
     Ok(())
+}
+
+
+/// Copy-verify-remove move for a single regular file. Directory moves deliberately
+/// use Viap's existing migration command and its junction/rollback/history engine.
+#[tauri::command]
+pub async fn move_disk_scan_file(
+    scan_id: String,
+    node_id: u32,
+    target_directory: String,
+    state: State<'_, DiskScanState>,
+) -> Result<String, String> {
+    use sha1::{Digest, Sha1};
+    use std::fs::File;
+    use std::io::{Read, Write};
+
+    let job = get_job(&state, &scan_id)?;
+    let tree = job.tree().read();
+    let node = tree.get(node_id).ok_or_else(|| "所选项目已失效，请重新扫描".to_string())?;
+    if !node.is_live() || node.is_dir() || node.is_virtual() || node.has(flags::METAFILE) {
+        return Err("此操作仅支持普通文件；文件夹请使用 Viap 原有迁移功能".to_string());
+    }
+    let source = job.node_path_in(&tree, node_id).ok_or_else(|| "无法解析源文件路径".to_string())?;
+    if protected_path(&source) { return Err("系统或软件关键路径受到保护".to_string()); }
+    let source_meta = std::fs::symlink_metadata(&source).map_err(|e| e.to_string())?;
+    if !source_meta.is_file() || source_meta.file_type().is_symlink() {
+        return Err("仅允许迁移普通文件，不处理符号链接或重解析点".to_string());
+    }
+    drop(tree);
+
+    let target_dir = PathBuf::from(&target_directory).canonicalize().map_err(|e| format!("目标目录不可用：{e}"))?;
+    if !target_dir.is_dir() { return Err("目标路径不是文件夹".to_string()); }
+    let file_name = source.file_name().ok_or_else(|| "源文件名无效".to_string())?;
+    let destination = target_dir.join(file_name);
+    if destination.exists() { return Err(format!("目标文件已存在：{}", destination.display())); }
+    if destination.starts_with(&source) || source.starts_with(&destination) {
+        return Err("源路径和目标路径冲突".to_string());
+    }
+
+    let source_for_worker = source.clone();
+    let destination_for_worker = destination.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let mut input = File::open(&source_for_worker).map_err(|e| format!("读取源文件失败：{e}"))?;
+        let mut output = std::fs::OpenOptions::new().write(true).create_new(true)
+            .open(&destination_for_worker).map_err(|e| format!("创建目标文件失败：{e}"))?;
+        let mut source_hash = Sha1::new();
+        let mut buffer = vec![0u8; 1024 * 1024];
+        loop {
+            let read = input.read(&mut buffer).map_err(|e| format!("读取源文件失败：{e}"))?;
+            if read == 0 { break; }
+            source_hash.update(&buffer[..read]);
+            output.write_all(&buffer[..read]).map_err(|e| format!("写入目标文件失败：{e}"))?;
+        }
+        output.sync_all().map_err(|e| format!("刷新目标文件失败：{e}"))?;
+        drop(output);
+
+        let mut target = File::open(&destination_for_worker).map_err(|e| format!("重新读取目标文件失败：{e}"))?;
+        let mut target_hash = Sha1::new();
+        loop {
+            let read = target.read(&mut buffer).map_err(|e| format!("校验目标文件失败：{e}"))?;
+            if read == 0 { break; }
+            target_hash.update(&buffer[..read]);
+        }
+        if source_hash.finalize() != target_hash.finalize() {
+            let _ = std::fs::remove_file(&destination_for_worker);
+            return Err("文件校验未通过，已清理不完整副本，源文件保持不变".to_string());
+        }
+        if let Err(e) = std::fs::remove_file(&source_for_worker) {
+            return Err(format!("目标副本已校验，但源文件删除失败；两份文件均保留。原因：{e}"));
+        }
+        Ok(())
+    }).await.map_err(|e| format!("迁移工作线程失败：{e}"))??;
+
+    Ok(format!("文件已校验并迁移至：{}", destination.display()))
 }
