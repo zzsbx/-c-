@@ -1,7 +1,8 @@
 //! Full-disk scanning commands backed by the vendored RingScan engine.
 //! Destructive operations are always revalidated in Rust; the UI is not a security boundary.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -155,6 +156,73 @@ pub fn get_disk_scan_nodes(
 
 /// Return one page of direct children for a directory. The UI expands folders
 /// on demand, so large drives never need to materialize the entire tree at once.
+/// Return the largest ordinary files across the entire scanned volume.
+/// A bounded min-heap keeps memory proportional to the requested result count,
+/// even when the scan contains millions of filesystem entries.
+#[tauri::command]
+pub fn get_disk_scan_largest_files(
+    scan_id: String,
+    min_allocated_bytes: Option<u64>,
+    limit: Option<usize>,
+    state: State<'_, DiskScanState>,
+) -> Result<Vec<DiskScanNodeDto>, String> {
+    let job = get_job(&state, &scan_id)?;
+    if !job.is_done() {
+        return Err("请等待磁盘扫描完成后再查找大文件".to_string());
+    }
+
+    let tree = job.tree().read();
+    let minimum = min_allocated_bytes.unwrap_or(100 * 1024 * 1024);
+    let maximum = limit.unwrap_or(100).clamp(1, 500);
+    let mut largest: BinaryHeap<Reverse<(u64, u32)>> = BinaryHeap::with_capacity(maximum);
+
+    for raw_id in 0..tree.len() {
+        let id = raw_id as u32;
+        let Some(node) = tree.get(id) else { continue };
+        if !node.is_live()
+            || !node.is_file()
+            || node.has(flags::METAFILE | flags::SYSTEM | flags::REPARSE)
+        {
+            continue;
+        }
+
+        let allocated = node.size(SizeMode::Allocated);
+        if allocated < minimum {
+            continue;
+        }
+
+        if largest.len() < maximum {
+            largest.push(Reverse((allocated, id)));
+        } else if largest.peek().is_some_and(|Reverse((smallest, _))| allocated > *smallest) {
+            largest.pop();
+            largest.push(Reverse((allocated, id)));
+        }
+    }
+
+    let mut ranked: Vec<(u64, u32)> = largest.into_iter().map(|Reverse(entry)| entry).collect();
+    ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+    let mut result = Vec::with_capacity(ranked.len());
+    for (_, id) in ranked {
+        let Some(node) = tree.get(id) else { continue };
+        let path = job.node_path_in(&tree, id).map(|p| p.to_string_lossy().to_string());
+        result.push(DiskScanNodeDto {
+            id,
+            parent_id: Some(node.parent()),
+            name: tree.name(id).to_string(),
+            path,
+            is_directory: false,
+            is_virtual: false,
+            flags: node.flags(),
+            logical_bytes: node.size(SizeMode::Logical),
+            allocated_bytes: node.size(SizeMode::Allocated),
+            depth: tree.depth(id),
+            has_children: false,
+        });
+    }
+    Ok(result)
+}
+
 #[tauri::command]
 pub fn get_disk_scan_children(
     scan_id: String,
