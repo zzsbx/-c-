@@ -202,6 +202,7 @@ const MANAGED_FILE_STEMS: &[&str] = &[
     "app_data_templates",
     "ui_settings",
     "uninstall_logs",
+    "disk_scan_file_moves",
 ];
 /// 卸载报告子目录名（用户主动保存的报告放在数据目录下这里）
 pub(crate) const UNINSTALL_REPORTS_DIR_NAME: &str = "uninstall_reports";
