@@ -1,0 +1,26 @@
+name: Disk scan integration CI
+
+on:
+  push:
+    branches:
+      - feature/disk-scan-engine
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  windows-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: TypeScript and frontend build
+        run: npm run build
+      - name: Rust backend check
+        run: cargo check --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
