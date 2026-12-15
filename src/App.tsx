@@ -5,7 +5,7 @@ import { uiText } from './i18n';
 
 import { useCallback, useEffect, useState, createContext, useContext, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { FolderSync, FolderArchive, History, Settings as SettingsIcon } from 'lucide-react';
+import { FolderSync, FolderArchive, History, Settings as SettingsIcon, ScanSearch } from 'lucide-react';
 import TitleBar from './components/TitleBar';
 import DiskUsageBar from './components/DiskUsageBar';
 import UpdateNotification from './components/UpdateNotification';
@@ -13,6 +13,7 @@ import AppMigration from './pages/AppMigration';
 import LargeFolders from './pages/LargeFolders';
 import MigrationHistory from './pages/MigrationHistory';
 import Settings from './pages/Settings';
+import DiskScan from './pages/DiskScan';
 import StartupScreen from './components/StartupScreen';
 import Toast, { useToast } from './components/Toast';
 import { DiskUsage, TabType } from './types';
@@ -44,6 +45,7 @@ export function useThemeContext() {
 const tabs: { id: TabType; label: string; Icon: typeof FolderSync }[] = [
   { id: 'migration', label: uiText("应用管理"), Icon: FolderSync },
   { id: 'folders', label: uiText("数据迁移"), Icon: FolderArchive },
+  { id: 'diskScan', label: uiText("磁盘扫描"), Icon: ScanSearch },
   { id: 'history', label: uiText("迁移记录"), Icon: History },
   { id: 'settings', label: uiText("设置"), Icon: SettingsIcon },
 ];
@@ -225,6 +227,11 @@ function App() {
           {mountedTabs.has('folders') && (
             <PageContainer visible={activeTab === 'folders'}>
               <LargeFolders visible={activeTab === 'folders'} />
+            </PageContainer>
+          )}
+          {mountedTabs.has('diskScan') && (
+            <PageContainer visible={activeTab === 'diskScan'}>
+              <DiskScan />
             </PageContainer>
           )}
           {mountedTabs.has('history') && (
