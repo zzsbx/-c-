@@ -217,6 +217,16 @@ fn protected_path(path: &Path) -> bool {
         .any(|root| canonical == root || canonical.starts_with(root))
 }
 
+fn protected_path_with_missing_leaf(path: &Path) -> bool {
+    let mut candidate = path;
+    while !candidate.exists() {
+        let Some(parent) = candidate.parent() else { return true; };
+        if parent == candidate { return true; }
+        candidate = parent;
+    }
+    protected_path(candidate)
+}
+
 #[tauri::command]
 pub async fn delete_disk_scan_nodes(
     scan_id: String,
@@ -297,8 +307,8 @@ pub async fn refresh_disk_scan_parent(
 }
 
 
-/// Copy-verify-remove move for a single regular file. Directory moves deliberately
-/// use Viap's existing migration command and its junction/rollback/history engine.
+/// Copy, verify, record, then remove the source for a single regular file.
+/// Directory moves deliberately use Viap's existing migration and recovery engine.
 #[tauri::command]
 pub async fn move_disk_scan_file(
     scan_id: String,
@@ -306,14 +316,10 @@ pub async fn move_disk_scan_file(
     target_directory: String,
     state: State<'_, DiskScanState>,
 ) -> Result<String, String> {
-    use sha1::{Digest, Sha1};
-    use std::fs::File;
-    use std::io::{Read, Write};
-
     let job = get_job(&state, &scan_id)?;
-    // Resolve and validate the source while the tree is locked, then leave the
-    // guard's lexical scope before the async copy/verify worker is awaited.
-    let source = {
+    // Resolve and validate the source while the tree is locked. Only owned,
+    // Send-safe values leave this scope and cross the async worker boundary.
+    let (source, expected_size, expected_modified) = {
         let tree = job.tree().read();
         let node = tree.get(node_id).ok_or_else(|| "所选项目已失效，请重新扫描".to_string())?;
         if !node.is_live() || node.is_dir() || node.is_virtual() || node.has(flags::METAFILE | flags::SYSTEM | flags::REPARSE) {
@@ -325,51 +331,99 @@ pub async fn move_disk_scan_file(
         if !source_meta.is_file() || source_meta.file_type().is_symlink() {
             return Err("仅允许迁移普通文件，不处理符号链接或重解析点".to_string());
         }
-        source
+        (source, source_meta.len(), source_meta.modified().ok())
     };
 
-    let target_dir = PathBuf::from(&target_directory).canonicalize().map_err(|e| format!("目标目录不可用：{e}"))?;
+    let target_dir = PathBuf::from(&target_directory).canonicalize()
+        .map_err(|e| format!("目标目录不可用：{e}"))?;
     if !target_dir.is_dir() { return Err("目标路径不是文件夹".to_string()); }
+    if protected_path(&target_dir) {
+        return Err("目标目录属于系统或软件关键路径，已拒绝搬家".to_string());
+    }
     let file_name = source.file_name().ok_or_else(|| "源文件名无效".to_string())?;
     let destination = target_dir.join(file_name);
-    if destination.exists() { return Err(format!("目标文件已存在：{}", destination.display())); }
     if destination.starts_with(&source) || source.starts_with(&destination) {
         return Err("源路径和目标路径冲突".to_string());
     }
 
     let source_for_worker = source.clone();
     let destination_for_worker = destination.clone();
-    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
-        let mut input = File::open(&source_for_worker).map_err(|e| format!("读取源文件失败：{e}"))?;
-        let mut output = std::fs::OpenOptions::new().write(true).create_new(true)
-            .open(&destination_for_worker).map_err(|e| format!("创建目标文件失败：{e}"))?;
-        let mut source_hash = Sha1::new();
-        let mut buffer = vec![0u8; 1024 * 1024];
-        loop {
-            let read = input.read(&mut buffer).map_err(|e| format!("读取源文件失败：{e}"))?;
-            if read == 0 { break; }
-            source_hash.update(&buffer[..read]);
-            output.write_all(&buffer[..read]).map_err(|e| format!("写入目标文件失败：{e}"))?;
-        }
-        output.sync_all().map_err(|e| format!("刷新目标文件失败：{e}"))?;
-        drop(output);
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        // create_new prevents overwriting an existing file; the helper removes
+        // any partial destination if copying or verification fails.
+        let (source_hash, copied_size) =
+            crate::storage::file_move_history::copy_verified_file(&source_for_worker, &destination_for_worker)?;
 
-        let mut target = File::open(&destination_for_worker).map_err(|e| format!("重新读取目标文件失败：{e}"))?;
-        let mut target_hash = Sha1::new();
-        loop {
-            let read = target.read(&mut buffer).map_err(|e| format!("校验目标文件失败：{e}"))?;
-            if read == 0 { break; }
-            target_hash.update(&buffer[..read]);
-        }
-        if source_hash.finalize() != target_hash.finalize() {
+        let current_meta = std::fs::symlink_metadata(&source_for_worker)
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&destination_for_worker);
+                format!("复制完成后无法复核源文件：{e}")
+            })?;
+        if !current_meta.is_file()
+            || current_meta.file_type().is_symlink()
+            || current_meta.len() != expected_size
+            || copied_size != expected_size
+            || current_meta.modified().ok() != expected_modified
+        {
             let _ = std::fs::remove_file(&destination_for_worker);
-            return Err("文件校验未通过，已清理不完整副本，源文件保持不变".to_string());
+            return Err("源文件在搬家过程中发生变化，已清理目标副本；源文件保持不变，请重试".to_string());
         }
-        if let Err(e) = std::fs::remove_file(&source_for_worker) {
-            return Err(format!("目标副本已校验，但源文件删除失败；两份文件均保留。原因：{e}"));
-        }
-        Ok(())
-    }).await.map_err(|e| format!("迁移工作线程失败：{e}"))??;
 
-    Ok(format!("文件已校验并迁移至：{}", destination.display()))
+        // Persist the recovery record before touching the source. If the app
+        // exits immediately after this point, the record still describes both paths.
+        let record_id = match crate::storage::file_move_history::add_pending_move(
+            &source_for_worker.to_string_lossy(),
+            &destination_for_worker.to_string_lossy(),
+            copied_size,
+            &source_hash,
+        ) {
+            Ok(id) => id,
+            Err(error) => {
+                let _ = std::fs::remove_file(&destination_for_worker);
+                return Err(format!("搬家记录写入失败，源文件未处理：{error}"));
+            }
+        };
+
+        if let Err(error) = std::fs::remove_file(&source_for_worker) {
+            let _ = crate::storage::file_move_history::update_status(&record_id, "cleanup_failed");
+            return Err(format!(
+                "目标副本已校验，但源文件删除失败；两份文件均保留。恢复记录：{}。原因：{}",
+                record_id, error
+            ));
+        }
+
+        match crate::storage::file_move_history::update_status(&record_id, "active") {
+            Ok(()) => Ok(format!(
+                "文件已校验并搬家至：{}。移动记录：{}",
+                destination_for_worker.display(), record_id
+            )),
+            Err(error) => Ok(format!(
+                "文件已校验并搬家至：{}。恢复记录已写入（{}），但状态同步失败：{}",
+                destination_for_worker.display(), record_id, error
+            )),
+        }
+    })
+    .await
+    .map_err(|e| format!("搬家工作线程失败：{e}"))?
+}
+
+#[tauri::command]
+pub fn get_disk_file_move_history() -> Result<Vec<crate::storage::file_move_history::FileMoveRecord>, String> {
+    crate::storage::file_move_history::list_records()
+}
+
+#[tauri::command]
+pub async fn restore_disk_file_move(record_id: String) -> Result<String, String> {
+    let record = crate::storage::file_move_history::get_record(&record_id)?;
+    let source = PathBuf::from(&record.source_path);
+    let destination = PathBuf::from(&record.target_path);
+    if protected_path_with_missing_leaf(&source) || protected_path_with_missing_leaf(&destination) {
+        return Err("原路径或目标路径属于系统关键目录，已拒绝恢复操作".to_string());
+    }
+
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::storage::file_move_history::restore_record(&record_id)
+    })
+    .await
+    .map_err(|e| format!("恢复工作线程失败：{e}"))?
 }
