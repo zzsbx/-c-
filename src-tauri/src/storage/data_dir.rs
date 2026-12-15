@@ -566,6 +566,8 @@ mod tests {
         std::fs::create_dir_all(source.join("cache/icons")).expect("创建测试源目录失败");
         std::fs::write(source.join("migration_history.json"), "history")
             .expect("写入历史测试文件失败");
+        std::fs::write(source.join("disk_scan_file_moves.json"), "file-moves")
+            .expect("写入文件搬家记录测试文件失败");
         std::fs::write(source.join("cache/icons/icon.png"), "icon")
             .expect("写入图标测试文件失败");
         std::fs::write(source.join("ui_settings.json.tmp"), "incomplete")
@@ -583,6 +585,10 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(target.join("migration_history.json")).unwrap(),
             "existing"
+        );
+        assert_eq!(
+            std::fs::read_to_string(target.join("disk_scan_file_moves.json")).unwrap(),
+            "file-moves"
         );
         assert_eq!(
             std::fs::read_to_string(target.join("cache/icons/icon.png")).unwrap(),
