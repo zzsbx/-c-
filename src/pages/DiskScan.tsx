@@ -51,6 +51,10 @@ export default function DiskScan() {
   const [moveHistory, setMoveHistory] = useState<FileMoveRecord[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [largestFiles, setLargestFiles] = useState<ScanNode[]>([]);
+  const [largestMinBytes, setLargestMinBytes] = useState(100 * 1024 * 1024);
+  const [largestLoaded, setLargestLoaded] = useState(false);
+  const [largestLoading, setLargestLoading] = useState(false);
 
   const loadMoveHistory = useCallback(async () => {
     setHistoryLoading(true);
@@ -116,6 +120,8 @@ export default function DiskScan() {
     setPageInfo({});
     setExpanded([]);
     setSelected([]);
+    setLargestFiles([]);
+    setLargestLoaded(false);
     setProgress(null);
     try {
       const result = await invoke<StartResult>('start_disk_scan', { target });
@@ -279,6 +285,71 @@ export default function DiskScan() {
       await invoke('refresh_disk_scan_parent', { scanId, nodeId: node.id });
       await resetTreeAndLoadRoot();
       setMessage(`${resultMessage}；扫描结果已刷新。`);
+    } catch (error) {
+      setMessage(String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const loadLargestFiles = async () => {
+    if (!scanId) return;
+    setLargestLoading(true);
+    try {
+      const result = await invoke<ScanNode[]>('get_disk_scan_largest_files', {
+        scanId, minAllocatedBytes: largestMinBytes, limit: 100,
+      });
+      setLargestFiles(result);
+      setLargestLoaded(true);
+    } catch (error) {
+      setMessage(String(error));
+    } finally {
+      setLargestLoading(false);
+    }
+  };
+
+  const moveSingleFile = async (node: ScanNode) => {
+    if (!scanId || !node.path) return;
+    const directory = await open({
+      directory: true, multiple: false, title: '选择目标磁盘上的文件夹',
+    });
+    if (!directory || typeof directory !== 'string') return;
+
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await invoke<string>('move_disk_scan_file', {
+        scanId, nodeId: node.id, targetDirectory: directory,
+      });
+      await loadMoveHistory();
+      await invoke('refresh_disk_scan_parent', { scanId, nodeId: node.id });
+      await resetTreeAndLoadRoot();
+      if (largestLoaded) await loadLargestFiles();
+      setMessage(result);
+    } catch (error) {
+      setMessage(String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteSingleFile = async (node: ScanNode) => {
+    if (!scanId) return;
+    const prompt = permanent
+      ? `永久删除“${node.name}”不可恢复。确认继续吗？`
+      : `将“${node.name}”移入 Windows 回收站。确认继续吗？`;
+    if (!window.confirm(prompt)) return;
+
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await invoke<DeleteResult>('delete_disk_scan_nodes', {
+        scanId, nodeIds: [node.id], permanent,
+      });
+      await invoke('refresh_disk_scan_parent', { scanId, nodeId: node.id });
+      await resetTreeAndLoadRoot();
+      if (largestLoaded) await loadLargestFiles();
+      setMessage(result.note);
     } catch (error) {
       setMessage(String(error));
     } finally {
@@ -455,6 +526,80 @@ export default function DiskScan() {
             </div>
           )}
         </div>
+        <section className="rounded-xl border p-4 space-y-3" style={{ borderColor: 'var(--border-color)', background: 'var(--bg-card)' }}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold">全盘大文件排行</h2>
+              <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>跨目录检索整个扫描结果，按实际磁盘占用从大到小排列；只列普通文件，不列系统、虚拟和重解析项目。</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                value={largestMinBytes}
+                onChange={e => { setLargestMinBytes(Number(e.target.value)); setLargestLoaded(false); }}
+                disabled={busy || largestLoading}
+                className="rounded-lg border px-3 py-2 text-xs"
+                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+              >
+                <option value={100 * 1024 * 1024}>100 MB 以上</option>
+                <option value={500 * 1024 * 1024}>500 MB 以上</option>
+                <option value={1024 * 1024 * 1024}>1 GB 以上</option>
+                <option value={5 * 1024 * 1024 * 1024}>5 GB 以上</option>
+              </select>
+              <button
+                onClick={() => void loadLargestFiles()}
+                disabled={!scanId || progress?.phase !== 'done' || busy || largestLoading}
+                className="rounded-lg border px-3 py-2 text-xs"
+                style={{ borderColor: 'var(--border-color)', opacity: (!scanId || progress?.phase !== 'done' || busy || largestLoading) ? .5 : 1 }}
+              >
+                {largestLoading ? '正在分析全盘文件……' : '查找大文件'}
+              </button>
+            </div>
+          </div>
+          {!largestLoaded ? (
+            <div className="py-5 text-center text-xs" style={{ color: 'var(--text-secondary)' }}>
+              扫描完成后，可以在这里跨整个磁盘查找大文件，不需要逐层打开每个文件夹。
+            </div>
+          ) : largestFiles.length === 0 ? (
+            <div className="py-5 text-center text-xs" style={{ color: 'var(--text-secondary)' }}>
+              没有找到达到所选大小门槛的普通文件。
+            </div>
+          ) : (
+            <div className="max-h-[480px] overflow-y-auto divide-y" style={{ borderColor: 'var(--border-color)' }}>
+              {largestFiles.map(node => (
+                <div key={node.id} className="grid grid-cols-[minmax(0,1fr)_110px_auto] gap-3 items-center py-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium truncate" title={node.name}>📄 {node.name}</p>
+                    <p className="text-xs truncate mt-1" title={node.path ?? ''} style={{ color: 'var(--text-secondary)' }}>{node.path}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm font-semibold tabular-nums">{formatBytes(node.allocated_bytes)}</p>
+                    <p className="text-[10px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>逻辑 {formatBytes(node.logical_bytes)}</p>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => void moveSingleFile(node)}
+                      disabled={busy || !node.path}
+                      className="rounded-lg border px-2.5 py-1.5 text-xs"
+                      style={{ borderColor: 'var(--border-color)' }}
+                    >
+                      搬家
+                    </button>
+                    <button
+                      onClick={() => void deleteSingleFile(node)}
+                      disabled={busy || !node.path}
+                      className="rounded-lg px-2.5 py-1.5 text-xs"
+                      style={{ background: '#b42318', color: 'white' }}
+                    >
+                      删除
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <p className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>最多展示前 100 个结果。搬家前请确认文件用途；删除默认进入回收站，勾选永久删除后不可撤销。</p>
+        </section>
+
         <section className="rounded-xl border p-4 space-y-3" style={{ borderColor: 'var(--border-color)', background: 'var(--bg-card)' }}>
           <div className="flex items-center justify-between gap-3">
             <div>
