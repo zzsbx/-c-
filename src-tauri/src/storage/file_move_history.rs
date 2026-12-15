@@ -230,17 +230,27 @@ pub fn restore_record(record_id: &str) -> Result<String, String> {
 
     let source = PathBuf::from(&record.source_path);
     let destination = PathBuf::from(&record.target_path);
-    let destination_meta = fs::symlink_metadata(&destination).ok();
+    let destination_meta = match fs::symlink_metadata(&destination) {
+        Ok(meta) => Some(meta),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("读取目标副本状态失败：{error}")),
+    };
+    let source_meta = match fs::symlink_metadata(&source) {
+        Ok(meta) => Some(meta),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("读取原路径状态失败：{error}")),
+    };
 
     // A previous restore may have completed but failed to update its status.
     if destination_meta.is_none() {
-        if let Ok(source_meta) = fs::symlink_metadata(&source) {
-            if source_meta.is_file() && !source_meta.file_type().is_symlink() {
-                let (hash, size) = hash_file(&source)?;
-                if hash == record.sha1 && size == record.size {
-                    update_status(record_id, "restored")?;
-                    return Ok("原路径文件已存在且校验一致，搬家记录已结清。".to_string());
-                }
+        if let Some(meta) = source_meta {
+            if !meta.is_file() || meta.file_type().is_symlink() {
+                return Err("原路径已被其他类型的项目占用，拒绝覆盖。".to_string());
+            }
+            let (hash, size) = hash_file(&source)?;
+            if hash == record.sha1 && size == record.size {
+                update_status(record_id, "restored")?;
+                return Ok("原路径文件已存在且校验一致，搬家记录已结清。".to_string());
             }
         }
         return Err("目标副本不存在，无法恢复原文件。".to_string());
@@ -255,7 +265,7 @@ pub fn restore_record(record_id: &str) -> Result<String, String> {
         return Err("目标副本与搬家记录中的校验值不一致，已拒绝恢复。".to_string());
     }
 
-    if let Ok(source_meta) = fs::symlink_metadata(&source) {
+    if let Some(source_meta) = source_meta {
         if !source_meta.is_file() || source_meta.file_type().is_symlink() {
             return Err("原路径已被其他类型的项目占用，拒绝覆盖。".to_string());
         }
