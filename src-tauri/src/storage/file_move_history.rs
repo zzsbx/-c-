@@ -76,7 +76,14 @@ fn save_unlocked(storage: &FileMoveHistoryStorage) -> Result<(), String> {
     if path.exists() {
         let _ = fs::copy(&path, &backup_path);
     }
-    fs::rename(&temp_path, &path).map_err(|e| format!("保存文件搬家记录失败：{e}"))
+    fs::rename(&temp_path, &path).map_err(|e| format!("保存文件搬家记录失败：{e}"))?;
+    crate::storage::mirror::mirror_file_moves(storage);
+    Ok(())
+}
+
+pub fn load_storage() -> Result<FileMoveHistoryStorage, String> {
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "文件搬家记录锁定失败".to_string())?;
+    load_unlocked()
 }
 
 pub fn list_records() -> Result<Vec<FileMoveRecord>, String> {
@@ -84,6 +91,31 @@ pub fn list_records() -> Result<Vec<FileMoveRecord>, String> {
     let mut storage = load_unlocked()?;
     storage.records.sort_by(|a, b| b.moved_at.cmp(&a.moved_at));
     Ok(storage.records)
+}
+
+/// Merge recovery records from the independent Viap mirror without replacing
+/// or downgrading records already present in the active data directory.
+pub fn merge_records(incoming: Vec<FileMoveRecord>) -> Result<(u32, u32), String> {
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "文件搬家记录锁定失败".to_string())?;
+    let mut storage = load_unlocked()?;
+    let mut existing: std::collections::HashSet<String> =
+        storage.records.iter().map(|record| record.id.clone()).collect();
+    let mut added = 0u32;
+    let mut skipped = 0u32;
+
+    for record in incoming {
+        if existing.insert(record.id.clone()) {
+            storage.records.push(record);
+            added += 1;
+        } else {
+            skipped += 1;
+        }
+    }
+
+    if added > 0 {
+        save_unlocked(&storage)?;
+    }
+    Ok((added, skipped))
 }
 
 pub fn get_record(record_id: &str) -> Result<FileMoveRecord, String> {
