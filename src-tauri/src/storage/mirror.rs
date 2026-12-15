@@ -253,7 +253,7 @@ fn write_migrated_apps_mirror(apps: &[MigratedAppEntry]) {
 
 /// 取镜像文件中最近的修改时间（Unix 毫秒），作为「镜像备份时间」展示
 fn mirror_saved_at() -> u64 {
-    [MIRROR_HISTORY_FILE, MIRROR_CUSTOM_FOLDER_FILE, MIRROR_MIGRATED_APP_FILE]
+    [MIRROR_HISTORY_FILE, MIRROR_CUSTOM_FOLDER_FILE, MIRROR_MIGRATED_APP_FILE, MIRROR_FILE_MOVE_HISTORY_FILE]
         .iter()
         .filter_map(|file_name| {
             let metadata = fs::metadata(mirror_file_path(file_name)).ok()?;
