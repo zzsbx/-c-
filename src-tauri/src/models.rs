@@ -434,4 +434,6 @@ pub struct MirrorImportResult {
     pub history_skipped: u32,
     pub custom_folders_added: u32,
     pub migrated_apps_added: u32,
+    pub file_moves_added: u32,
+    pub file_moves_skipped: u32,
 }
