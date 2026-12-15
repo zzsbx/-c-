@@ -346,7 +346,8 @@ export default function DiskScan() {
       const result = await invoke<DeleteResult>('delete_disk_scan_nodes', {
         scanId, nodeIds: [node.id], permanent,
       });
-      await invoke('refresh_disk_scan_parent', { scanId, nodeId: node.id });
+      // Deletion tombstones the node in the scan tree; refreshing by its id
+      // would correctly reject it as stale. Reload the root from the updated tree.
       await resetTreeAndLoadRoot();
       if (largestLoaded) await loadLargestFiles();
       setMessage(result.note);
