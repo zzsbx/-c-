@@ -1,0 +1,75 @@
+name: Disk scan preview build
+
+on:
+  push:
+    branches:
+      - feature/disk-scan-engine
+    paths:
+      - '.github/workflows/disk-scan-preview-build.yml'
+      - 'src/**'
+      - 'src-tauri/**'
+      - 'package.json'
+      - 'package-lock.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable-preview:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build portable preview
+        run: npm run tauri -- build --target x86_64-pc-windows-msvc --no-bundle --features portable --ci
+
+      - name: Package preview
+        shell: pwsh
+        run: |
+          $exe = 'src-tauri/target/x86_64-pc-windows-msvc/release/viap.exe'
+          if (-not (Test-Path $exe)) { throw '未找到 Viap 预览版可执行文件' }
+
+          $package = Join-Path $pwd 'viap-disk-scan-preview'
+          New-Item -ItemType Directory -Force -Path $package | Out-Null
+          Copy-Item $exe (Join-Path $package 'viap.exe')
+          Copy-Item 'src-tauri/vendor/ringscan/LICENSE' (Join-Path $package 'RingScan-LICENSE.txt')
+
+          @'
+          Viap 磁盘扫描预览版
+
+          这是 feature/disk-scan-engine 分支的个人测试构建，不是正式发行版。
+          解压后运行 viap.exe 即可；便携模式会在程序同目录创建 data 文件夹。
+
+          建议先备份重要数据。首次测试请先验证扫描与大文件排行；
+          删除默认进入 Windows 回收站。永久删除不可撤销。
+          普通文件搬家会先复制并校验，再处理原文件；可在磁盘扫描页面查看搬家记录并恢复。
+          文件夹搬家沿用 Viap 原有迁移流程。
+
+          本预览版未进行代码签名。Windows SmartScreen 可能显示未知发布者提示。
+          '@ | Set-Content -Encoding UTF8 (Join-Path $package '使用说明.txt')
+
+          Compress-Archive -Path (Join-Path $package '*') -DestinationPath 'Viap-Disk-Scan-Preview.zip' -Force
+
+      - name: Upload preview artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: viap-disk-scan-preview-windows-x64
+          path: Viap-Disk-Scan-Preview.zip
+          if-no-files-found: error
+          retention-days: 14
