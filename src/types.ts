@@ -219,7 +219,7 @@ export interface DiskUsage {
 /**
  * Tab 页面类型枚举
  */
-export type TabType = 'migration' | 'folders' | 'history' | 'settings';
+export type TabType = 'migration' | 'folders' | 'diskScan' | 'history' | 'settings';
 
 /**
  * 大文件夹类型枚举
