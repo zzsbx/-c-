@@ -219,7 +219,7 @@ export interface DiskUsage {
 /**
  * Tab 页面类型枚举
  */
-export type TabType = 'migration' | 'folders' | 'history' | 'settings';
+export type TabType = 'migration' | 'folders' | 'diskScan' | 'history' | 'settings';
 
 /**
  * 大文件夹类型枚举
@@ -432,6 +432,7 @@ export interface MirrorBackupInfo {
   history_count: number;
   custom_folder_count: number;
   migrated_app_count: number;
+  file_move_count: number;
   saved_at: number;
 }
 
@@ -441,6 +442,8 @@ export interface MirrorImportResult {
   history_skipped: number;
   custom_folders_added: number;
   migrated_apps_added: number;
+  file_moves_added: number;
+  file_moves_skipped: number;
 }
 
 /**

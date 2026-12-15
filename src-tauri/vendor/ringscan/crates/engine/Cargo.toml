@@ -1,0 +1,19 @@
+[package]
+name = "ringscan-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "RingScan scan jobs (MFT or directory walk per drive), deletes, space accounting and the headless CLI"
+readme = "README.md"
+
+[dependencies]
+ringscan-core = { version = "0.1.0", path = "../core" }
+ringscan-ntfs = { version = "0.1.0", path = "../ntfs" }
+ringscan-win = { version = "0.1.0", path = "../win" }
+serde_json = "1.0.154"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }

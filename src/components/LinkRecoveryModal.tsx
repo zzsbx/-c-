@@ -271,10 +271,11 @@ export default function LinkRecoveryModal({ isOpen, onClose, onImported }: LinkR
       setFeedback({
         tone: 'info',
         text: uiText("备份导入完成：迁移记录 +{0}（跳过 {1}）", result.history_added, result.history_skipped)
-          + uiText("，自定义文件夹 +{0}，兜底元数据 +{1}", result.custom_folders_added, result.migrated_apps_added),
+          + uiText("，自定义文件夹 +{0}，兜底元数据 +{1}", result.custom_folders_added, result.migrated_apps_added)
+          + uiText("，普通文件搬家记录 +{0}（跳过 {1}）", result.file_moves_added, result.file_moves_skipped),
       });
       setImportResult(null);
-      if (result.history_added > 0 || result.custom_folders_added > 0) onImported();
+      if (result.history_added > 0 || result.custom_folders_added > 0 || result.file_moves_added > 0) onImported();
       loadMirrorInfo();
     } catch (error) {
       setFeedback({ tone: 'error', text: uiText("备份导入失败：{0}", String(error)) });
@@ -339,7 +340,7 @@ export default function LinkRecoveryModal({ isOpen, onClose, onImported }: LinkR
                     {mirrorInfo.auto_backup_enabled ? uiText("发现本地自动备份") : uiText("本地自动备份（已关闭）")}
                   </p>
                   <p className="text-[11px] mt-1 truncate" style={{ color: 'var(--text-tertiary)' }} title={mirrorInfo.path}>
-                    {uiText("程序每次保存迁移数据时自动留的副本（不在数据目录内）·")} {mirrorInfo.history_count} {uiText("条迁移记录 ·")} {mirrorInfo.custom_folder_count} {uiText("个自定义文件夹 ·")} {mirrorInfo.migrated_app_count} {uiText("条应用兜底数据 · 备份于")} {formatTime(mirrorInfo.saved_at)}
+                    {uiText("程序每次保存迁移数据时自动留的副本（不在数据目录内）·")} {mirrorInfo.history_count} {uiText("条迁移记录 ·")} {mirrorInfo.custom_folder_count} {uiText("个自定义文件夹 ·")} {mirrorInfo.migrated_app_count} {uiText("条应用兜底数据 ·")} {mirrorInfo.file_move_count} {uiText("条文件搬家记录 · 备份于")} {formatTime(mirrorInfo.saved_at)}
                   </p>
                 </div>
                 <button

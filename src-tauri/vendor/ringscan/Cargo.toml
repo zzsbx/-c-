@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/ntfs", "crates/win", "crates/engine"]
+default-members = ["crates/engine"]
+
+[workspace.package]
+version = "0.1.1"
+edition = "2024"
+license = "MIT"
+authors = ["Dmytro Nesterenko"]
+repository = "https://github.com/dimanester/ringscan"
+publish = false

@@ -786,7 +786,7 @@ export default function Settings({ visible: _visible }: { visible: boolean }) {
                   </p>
                   {backupInfo?.exists && (
                     <p className="text-[11px] truncate" style={{ color: 'var(--text-tertiary)' }}>
-                      {backupInfo.history_count} {uiText("条记录 · 最近备份")}{' '}
+                      {backupInfo.history_count} {uiText("条迁移记录 ·")} {backupInfo.file_move_count} {uiText("条文件搬家记录 · 最近备份")}{' '}
                       {backupInfo.saved_at > 0 ? new Date(backupInfo.saved_at).toLocaleString(uiLocale()) : uiText("未知")}
                     </p>
                   )}
