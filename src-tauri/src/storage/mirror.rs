@@ -288,6 +288,7 @@ fn collect_mirror_info() -> MirrorBackupInfo {
         history_count: history_storage.map(|storage| storage.records.len() as u32).unwrap_or(0),
         custom_folder_count: custom_folders.len() as u32,
         migrated_app_count: migrated_apps.apps.len() as u32,
+        file_move_count: file_moves.as_ref().map(|storage| storage.records.len() as u32).unwrap_or(0),
         saved_at: mirror_saved_at(),
     }
 }
