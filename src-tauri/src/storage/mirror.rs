@@ -26,6 +26,7 @@ use crate::utils;
 const MIRROR_HISTORY_FILE: &str = "migration_history.json";
 const MIRROR_CUSTOM_FOLDER_FILE: &str = "custom_folders.json";
 const MIRROR_MIGRATED_APP_FILE: &str = "migrated_apps.json";
+const MIRROR_FILE_MOVE_HISTORY_FILE: &str = "disk_scan_file_moves.json";
 
 /// 镜像目录：安装版 %LOCALAPPDATA%\viap-recovery，便携版 <程序目录>\recovery。
 ///
@@ -122,6 +123,17 @@ pub fn mirror_migrated_apps(apps: &[MigratedAppEntry]) {
     write_migrated_apps_mirror(apps);
 }
 
+/// Mirror recoverable ordinary-file moves alongside the existing migration data.
+pub fn mirror_file_moves(storage: &crate::storage::file_move_history::FileMoveHistoryStorage) {
+    if !auto_backup_enabled() {
+        return;
+    }
+    match serde_json::to_string_pretty(storage) {
+        Ok(json) => write_mirror_file(MIRROR_FILE_MOVE_HISTORY_FILE, &json),
+        Err(error) => log_warn!("mirror", "序列化文件搬家记录镜像失败: {}", error),
+    }
+}
+
 /// 在资源管理器中打开备份目录（不存在时先创建，避免首次点击报错）
 #[tauri::command]
 pub fn open_mirror_dir() -> Result<(), String> {
@@ -160,6 +172,9 @@ pub fn backup_now() -> Result<MirrorBackupInfo, String> {
     write_custom_folders_mirror(&custom_folders);
 
     write_migrated_apps_mirror(&migrated_app_metadata::load_all());
+    if let Ok(file_moves) = crate::storage::file_move_history::load_storage() {
+        mirror_file_moves(&file_moves);
+    }
 
     let info = collect_mirror_info();
     if !info.exists {
@@ -257,9 +272,12 @@ fn collect_mirror_info() -> MirrorBackupInfo {
         read_mirror_json::<Vec<CustomFolderEntry>>(MIRROR_CUSTOM_FOLDER_FILE).unwrap_or_default();
     let migrated_apps =
         read_mirror_json::<MigratedAppStorage>(MIRROR_MIGRATED_APP_FILE).unwrap_or_default();
+    let file_moves = read_mirror_json::<crate::storage::file_move_history::FileMoveHistoryStorage>(
+        MIRROR_FILE_MOVE_HISTORY_FILE,
+    );
 
     MirrorBackupInfo {
-        exists: history_storage.is_some() || !custom_folders.is_empty() || !migrated_apps.apps.is_empty(),
+        exists: history_storage.is_some() || !custom_folders.is_empty() || !migrated_apps.apps.is_empty() || file_moves.is_some(),
         auto_backup_enabled: auto_backup_enabled(),
         path: mirror_dir().to_string_lossy().to_string(),
         history_count: history_storage.map(|storage| storage.records.len() as u32).unwrap_or(0),
@@ -326,6 +344,16 @@ pub fn import_mirror_backup() -> Result<MirrorImportResult, String> {
         if result.migrated_apps_added > 0 {
             migrated_app_metadata::save_all(&apps)?;
         }
+    }
+
+    if let Some(mirror_file_moves) = read_mirror_json::<crate::storage::file_move_history::FileMoveHistoryStorage>(
+        MIRROR_FILE_MOVE_HISTORY_FILE,
+    ) {
+        found_any = true;
+        let (added, skipped) =
+            crate::storage::file_move_history::merge_records(mirror_file_moves.records)?;
+        result.file_moves_added = added;
+        result.file_moves_skipped = skipped;
     }
 
     if !found_any {
