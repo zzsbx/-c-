@@ -156,7 +156,7 @@ fn protected_path(path: &Path) -> bool {
         PathBuf::from(r"C:\Recovery"),
         PathBuf::from(r"C:\PerfLogs"),
     ];
-    for key in ["WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"] {
+    for key in ["WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "APPDATA", "LOCALAPPDATA"] {
         if let Ok(value) = std::env::var(key) { protected.push(PathBuf::from(value)); }
     }
     protected.into_iter().filter_map(|p| p.canonicalize().ok())
@@ -178,7 +178,7 @@ pub async fn delete_disk_scan_nodes(
     let selected_ids: std::collections::HashSet<u32> = node_ids.iter().copied().collect();
     for id in &node_ids {
         let node = tree.get(*id).ok_or_else(|| "所选项目已失效，请重新扫描".to_string())?;
-        if !node.is_live() || *id == tree.root() || node.is_virtual() || node.has(flags::METAFILE) {
+        if !node.is_live() || *id == tree.root() || node.is_virtual() || node.has(flags::METAFILE | flags::SYSTEM | flags::REPARSE) {
             return Err("所选项目包含不可删除的系统或虚拟节点".to_string());
         }
         if tree.ancestors(*id).any(|ancestor| selected_ids.contains(&ancestor)) {
@@ -228,7 +228,7 @@ pub async fn move_disk_scan_file(
     let job = get_job(&state, &scan_id)?;
     let tree = job.tree().read();
     let node = tree.get(node_id).ok_or_else(|| "所选项目已失效，请重新扫描".to_string())?;
-    if !node.is_live() || node.is_dir() || node.is_virtual() || node.has(flags::METAFILE) {
+    if !node.is_live() || node.is_dir() || node.is_virtual() || node.has(flags::METAFILE | flags::SYSTEM | flags::REPARSE) {
         return Err("此操作仅支持普通文件；文件夹请使用 Viap 原有迁移功能".to_string());
     }
     let source = job.node_path_in(&tree, node_id).ok_or_else(|| "无法解析源文件路径".to_string())?;
