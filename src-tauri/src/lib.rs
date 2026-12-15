@@ -21,6 +21,7 @@ mod storage;
 mod folder_manager;
 mod integrity;
 mod portable_update;
+mod disk_scan;
 
 use std::sync::atomic::Ordering;
 
@@ -464,9 +465,16 @@ pub fn run() {
                 responder.respond(response);
             });
         })
+        .manage(disk_scan::DiskScanState::default())
         .manage(MigrationState::default())
         .manage(LinkRecoveryState::default())
         .invoke_handler(tauri::generate_handler![
+            // 全盘扫描与安全文件操作
+            disk_scan::start_disk_scan,
+            disk_scan::get_disk_scan_progress,
+            disk_scan::get_disk_scan_nodes,
+            disk_scan::delete_disk_scan_nodes,
+            disk_scan::cancel_disk_scan,
             // 系统接口
             system::disk_usage::get_disk_usage,
             frontend_ready,
