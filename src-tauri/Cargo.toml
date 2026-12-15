@@ -71,6 +71,7 @@ reqwest = { version = "0.13.2", default-features = false, features = ["rustls"] 
 indexmap = { version = "1.9", features = ["std"] }
 # Full-disk scan engine vendored from RingScan (MIT); UI and safety policy remain Viap-owned.
 ringscan-engine = { path = "vendor/ringscan/crates/engine" }
+ringscan-core = { path = "vendor/ringscan/crates/core" }
 
 # Windows API 绑定，用于提取应用图标和原生文件复制
 [target.'cfg(windows)'.dependencies]
