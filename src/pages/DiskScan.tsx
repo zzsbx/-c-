@@ -139,7 +139,7 @@ export default function DiskScan() {
         )}
 
         <div className="flex flex-wrap items-center gap-2">
-          <button onClick={() => setSelected(nodes.filter(n => !n.is_virtual && n.path).map(n => n.id))} disabled={!nodes.length || busy} className="text-sm rounded-lg border px-3 py-2">全选当前结果</button>
+          <button onClick={() => setSelected(nodes.filter(n => n.id !== 0 && !n.is_virtual && !n.is_directory && n.path).map(n => n.id))} disabled={!nodes.length || busy} className="text-sm rounded-lg border px-3 py-2">选择当前结果中的普通文件</button>
           <button onClick={() => setSelected([])} disabled={!selected.length || busy} className="text-sm rounded-lg border px-3 py-2">清空选择</button>
           <button onClick={() => void moveSelected()} disabled={selected.length !== 1 || busy} className="text-sm rounded-lg border px-3 py-2 flex items-center gap-1"><FolderInput className="w-4 h-4"/>搬家</button>
           <button onClick={() => void deleteSelected()} disabled={!selected.length || busy} className="text-sm rounded-lg px-3 py-2 flex items-center gap-1" style={{ background: '#b42318', color: 'white' }}><Trash2 className="w-4 h-4"/>删除 ({selected.length})</button>
