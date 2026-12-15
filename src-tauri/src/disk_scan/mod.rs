@@ -173,24 +173,26 @@ pub async fn delete_disk_scan_nodes(
     if node_ids.is_empty() { return Err("请先选择要删除的文件或文件夹".to_string()); }
     if node_ids.len() > 500 { return Err("单次最多删除 500 项，请分批操作".to_string()); }
     let job = get_job(&state, &scan_id)?;
-    let tree = job.tree().read();
-    let mut paths = Vec::with_capacity(node_ids.len());
-    let selected_ids: std::collections::HashSet<u32> = node_ids.iter().copied().collect();
-    for id in &node_ids {
-        let node = tree.get(*id).ok_or_else(|| "所选项目已失效，请重新扫描".to_string())?;
-        if !node.is_live() || *id == tree.root() || node.is_virtual() || node.has(flags::METAFILE | flags::SYSTEM | flags::REPARSE) {
-            return Err("所选项目包含不可删除的系统或虚拟节点".to_string());
+    // Keep the non-Send parking_lot read guard inside a lexical scope.
+    // Explicit drop() is not sufficient for the async command future on all
+    // supported Rust toolchains; the guard must be out of scope before await.
+    {
+        let tree = job.tree().read();
+        let selected_ids: std::collections::HashSet<u32> = node_ids.iter().copied().collect();
+        for id in &node_ids {
+            let node = tree.get(*id).ok_or_else(|| "所选项目已失效，请重新扫描".to_string())?;
+            if !node.is_live() || *id == tree.root() || node.is_virtual() || node.has(flags::METAFILE | flags::SYSTEM | flags::REPARSE) {
+                return Err("所选项目包含不可删除的系统或虚拟节点".to_string());
+            }
+            if tree.ancestors(*id).any(|ancestor| selected_ids.contains(&ancestor)) {
+                return Err("请勿同时选择父文件夹和其内部项目；请保留父文件夹或取消父级选择后再删除".to_string());
+            }
+            let path = job.node_path_in(&tree, *id).ok_or_else(|| "无法验证所选项目的真实路径，已拒绝删除".to_string())?;
+            if protected_path(&path) {
+                return Err(format!("系统或软件关键目录受到保护，已拒绝删除：{}", path.display()));
+            }
         }
-        if tree.ancestors(*id).any(|ancestor| selected_ids.contains(&ancestor)) {
-            return Err("请勿同时选择父文件夹和其内部项目；请保留父文件夹或取消父级选择后再删除".to_string());
-        }
-        let path = job.node_path_in(&tree, *id).ok_or_else(|| "无法验证所选项目的真实路径，已拒绝删除".to_string())?;
-        if protected_path(&path) {
-            return Err(format!("系统或软件关键目录受到保护，已拒绝删除：{}", path.display()));
-        }
-        paths.push(path);
     }
-    drop(tree);
     let mode = if permanent.unwrap_or(false) { DeleteMode::Permanent } else { DeleteMode::Recycle };
     let requested = node_ids.len();
     let job_for_worker = Arc::clone(&job);
@@ -226,18 +228,22 @@ pub async fn move_disk_scan_file(
     use std::io::{Read, Write};
 
     let job = get_job(&state, &scan_id)?;
-    let tree = job.tree().read();
-    let node = tree.get(node_id).ok_or_else(|| "所选项目已失效，请重新扫描".to_string())?;
-    if !node.is_live() || node.is_dir() || node.is_virtual() || node.has(flags::METAFILE | flags::SYSTEM | flags::REPARSE) {
-        return Err("此操作仅支持普通文件；文件夹请使用 Viap 原有迁移功能".to_string());
-    }
-    let source = job.node_path_in(&tree, node_id).ok_or_else(|| "无法解析源文件路径".to_string())?;
-    if protected_path(&source) { return Err("系统或软件关键路径受到保护".to_string()); }
-    let source_meta = std::fs::symlink_metadata(&source).map_err(|e| e.to_string())?;
-    if !source_meta.is_file() || source_meta.file_type().is_symlink() {
-        return Err("仅允许迁移普通文件，不处理符号链接或重解析点".to_string());
-    }
-    drop(tree);
+    // Resolve and validate the source while the tree is locked, then leave the
+    // guard's lexical scope before the async copy/verify worker is awaited.
+    let source = {
+        let tree = job.tree().read();
+        let node = tree.get(node_id).ok_or_else(|| "所选项目已失效，请重新扫描".to_string())?;
+        if !node.is_live() || node.is_dir() || node.is_virtual() || node.has(flags::METAFILE | flags::SYSTEM | flags::REPARSE) {
+            return Err("此操作仅支持普通文件；文件夹请使用 Viap 原有迁移功能".to_string());
+        }
+        let source = job.node_path_in(&tree, node_id).ok_or_else(|| "无法解析源文件路径".to_string())?;
+        if protected_path(&source) { return Err("系统或软件关键路径受到保护".to_string()); }
+        let source_meta = std::fs::symlink_metadata(&source).map_err(|e| e.to_string())?;
+        if !source_meta.is_file() || source_meta.file_type().is_symlink() {
+            return Err("仅允许迁移普通文件，不处理符号链接或重解析点".to_string());
+        }
+        source
+    };
 
     let target_dir = PathBuf::from(&target_directory).canonicalize().map_err(|e| format!("目标目录不可用：{e}"))?;
     if !target_dir.is_dir() { return Err("目标路径不是文件夹".to_string()); }
