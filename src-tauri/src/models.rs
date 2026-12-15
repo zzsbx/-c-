@@ -423,6 +423,7 @@ pub struct MirrorBackupInfo {
     pub history_count: u32,
     pub custom_folder_count: u32,
     pub migrated_app_count: u32,
+    pub file_move_count: u32,
     /// 镜像写入时间（Unix 毫秒）
     pub saved_at: u64,
 }
