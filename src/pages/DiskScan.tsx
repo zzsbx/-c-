@@ -174,6 +174,33 @@ export default function DiskScan() {
       setSelected(prev => prev.filter(value => value !== id));
       return;
     }
+
+    const hasSelectedAncestor = selected.some(selectedId => {
+      let current = nodeMap[id];
+      while (current?.parent_id != null) {
+        if (current.parent_id === selectedId) return true;
+        current = nodeMap[current.parent_id];
+      }
+      return false;
+    });
+    if (hasSelectedAncestor) {
+      setMessage('该项目的父文件夹已被选中，请先取消父级选择。');
+      return;
+    }
+
+    const hasSelectedDescendant = selected.some(selectedId => {
+      let current = nodeMap[selectedId];
+      while (current?.parent_id != null) {
+        if (current.parent_id === id) return true;
+        current = nodeMap[current.parent_id];
+      }
+      return false;
+    });
+    if (hasSelectedDescendant) {
+      setMessage('该文件夹内已有项目被选中，请先取消内部项目。');
+      return;
+    }
+
     if (selected.length >= 500) {
       setMessage('单次最多选择 500 项，请先处理当前批次。');
       return;
