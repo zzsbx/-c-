@@ -69,6 +69,8 @@ reqwest = { version = "0.13.2", default-features = false, features = ["rustls"] 
 # 本机 release 构建下该探测返回 false，会让 schemars 的 preserve_order 分支按 no_std 编译
 # （IndexMap<K, V> 缺第三个泛型参数）而报错。显式启用 std 让 build.rs 走直通分支，跳过探测。
 indexmap = { version = "1.9", features = ["std"] }
+# Full-disk scan engine vendored from RingScan (MIT); UI and safety policy remain Viap-owned.
+ringscan-engine = { path = "vendor/ringscan/crates/engine" }
 
 # Windows API 绑定，用于提取应用图标和原生文件复制
 [target.'cfg(windows)'.dependencies]
